@@ -1,0 +1,454 @@
+# ============================================================================
+# ALERTMANAGER.YML - Configuración para Producción
+# ============================================================================
+# Ubicación: /etc/alertmanager/alertmanager.yml
+# Versión: 1.0
+# Fecha: 2025-10-04
+# ============================================================================
+
+global:
+  # Tiempo de resolución predeterminado
+  resolve_timeout: 5m
+  
+  # Configuración SMTP para emails
+  smtp_from: 'alertmanager@tuempresa.com'
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_auth_username: 'alertmanager@tuempresa.com'
+  smtp_auth_password: 'tu_password_app'
+  smtp_require_tls: true
+  
+  # URLs externas
+  slack_api_url: 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXX'
+  
+  # Configuración de PagerDuty (opcional)
+  pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+  
+  # Configuración de Telegram
+  telegram_api_url: 'https://api.telegram.org'
+
+# ============================================================================
+# TEMPLATES - Plantillas personalizadas
+# ============================================================================
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# ============================================================================
+# ROUTE - Árbol de enrutamiento de alertas
+# ============================================================================
+route:
+  # Receptor por defecto
+  receiver: 'default-receiver'
+  
+  # Tiempo de agrupación
+  group_by: ['alertname', 'cluster', 'service', 'instance']
+  
+  # Tiempo de espera antes de enviar la primera notificación
+  group_wait: 30s
+  
+  # Tiempo de espera antes de enviar notificación sobre alertas agregadas
+  group_interval: 5m
+  
+  # Tiempo mínimo entre dos notificaciones del mismo grupo
+  repeat_interval: 4h
+  
+  # Rutas específicas por severidad y tipo
+  routes:
+    # ========================================================================
+    # ALERTAS CRÍTICAS - Máxima prioridad
+    # ========================================================================
+    - match:
+        severity: critical
+      receiver: 'critical-alerts'
+      group_wait: 10s
+      group_interval: 2m
+      repeat_interval: 30m
+      continue: true
+      routes:
+        # Infraestructura crítica
+        - match:
+            service: database
+          receiver: 'database-team'
+          continue: true
+        
+        # Servidores críticos
+        - match:
+            service: production-servers
+          receiver: 'devops-team'
+          continue: true
+        
+        # Seguridad
+        - match:
+            category: security
+          receiver: 'security-team'
+          continue: false
+    
+    # ========================================================================
+    # ALERTAS DE ALTA PRIORIDAD
+    # ========================================================================
+    - match:
+        severity: high
+      receiver: 'high-priority-alerts'
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 2h
+      routes:
+        # Performance issues
+        - match:
+            category: performance
+          receiver: 'performance-team'
+        
+        # Network issues
+        - match:
+            category: network
+          receiver: 'network-team'
+    
+    # ========================================================================
+    # ALERTAS DE PRIORIDAD MEDIA
+    # ========================================================================
+    - match:
+        severity: warning
+      receiver: 'warning-alerts'
+      group_wait: 1m
+      group_interval: 10m
+      repeat_interval: 6h
+    
+    # ========================================================================
+    # ALERTAS INFORMATIVAS
+    # ========================================================================
+    - match:
+        severity: info
+      receiver: 'info-alerts'
+      group_wait: 5m
+      group_interval: 30m
+      repeat_interval: 24h
+    
+    # ========================================================================
+    # MANTENIMIENTO Y TESTING
+    # ========================================================================
+    - match:
+        environment: testing
+      receiver: 'testing-alerts'
+      repeat_interval: 12h
+    
+    - match:
+        environment: staging
+      receiver: 'staging-alerts'
+      repeat_interval: 8h
+
+# ============================================================================
+# INHIBIT RULES - Reglas de inhibición
+# ============================================================================
+inhibit_rules:
+  # Si un nodo está caído, no alertar sobre servicios en ese nodo
+  - source_match:
+      severity: critical
+      alertname: NodeDown
+    target_match:
+      severity: warning
+    equal: ['instance']
+  
+  # Si hay una alerta crítica de base de datos, inhibir alertas de queries lentas
+  - source_match:
+      severity: critical
+      service: database
+    target_match:
+      severity: warning
+      service: database
+    equal: ['instance']
+  
+  # Si hay alerta de disco lleno, inhibir alertas de espacio bajo
+  - source_match:
+      alertname: DiskFull
+    target_match:
+      alertname: DiskSpaceLow
+    equal: ['instance', 'device']
+  
+  # Durante mantenimiento, inhibir todas las alertas no críticas
+  - source_match:
+      alertname: MaintenanceMode
+    target_match_re:
+      severity: 'warning|info'
+    equal: ['instance']
+
+# ============================================================================
+# RECEIVERS - Configuración de destinos de notificación
+# ============================================================================
+receivers:
+  # --------------------------------------------------------------------------
+  # RECEIVER: default-receiver
+  # Destino por defecto para alertas no clasificadas
+  # --------------------------------------------------------------------------
+  - name: 'default-receiver'
+    email_configs:
+      - to: 'devops@tuempresa.com'
+        headers:
+          Subject: '{{ template "email.default.subject" . }}'
+        html: '{{ template "email.default.html" . }}'
+    
+    slack_configs:
+      - channel: '#alertas-generales'
+        title: '{{ template "slack.default.title" . }}'
+        text: '{{ template "slack.default.text" . }}'
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: critical-alerts
+  # Alertas críticas - múltiples canales simultáneos
+  # --------------------------------------------------------------------------
+  - name: 'critical-alerts'
+    # Email a múltiples destinatarios
+    email_configs:
+      - to: 'devops-oncall@tuempresa.com, cto@tuempresa.com'
+        headers:
+          Subject: '🚨 CRÍTICO: {{ .GroupLabels.alertname }} - {{ .GroupLabels.instance }}'
+          Priority: 'urgent'
+        html: '{{ template "email.critical.html" . }}'
+        send_resolved: true
+    
+    # Slack - Canal crítico
+    slack_configs:
+      - channel: '#alertas-criticas'
+        username: 'Alertmanager'
+        icon_emoji: ':rotating_light:'
+        title: '🚨 ALERTA CRÍTICA'
+        title_link: '{{ template "slack.default.titlelink" . }}'
+        text: |
+          *Alerta:* {{ .GroupLabels.alertname }}
+          *Severidad:* {{ .CommonLabels.severity }}
+          *Instancia:* {{ .GroupLabels.instance }}
+          *Descripción:* {{ .CommonAnnotations.description }}
+          *Runbook:* {{ .CommonAnnotations.runbook_url }}
+        color: 'danger'
+        send_resolved: true
+        actions:
+          - type: button
+            text: 'Ver en Prometheus'
+            url: '{{ template "slack.default.titlelink" . }}'
+          - type: button
+            text: 'Runbook'
+            url: '{{ .CommonAnnotations.runbook_url }}'
+    
+    # Telegram
+    telegram_configs:
+      - bot_token: 'TU_BOT_TOKEN'
+        chat_id: -1001234567890
+        message: |
+          🚨 *ALERTA CRÍTICA*
+          
+          *Alerta:* {{ .GroupLabels.alertname }}
+          *Severidad:* {{ .CommonLabels.severity }}
+          *Instancia:* {{ .GroupLabels.instance }}
+          *Estado:* {{ .Status }}
+          
+          *Descripción:*
+          {{ .CommonAnnotations.description }}
+          
+          *Timestamp:* {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+        parse_mode: 'Markdown'
+        send_resolved: true
+    
+    # Webhook a n8n
+    webhook_configs:
+      - url: 'http://localhost:5678/webhook/monitoreo-prometheus'
+        send_resolved: true
+        http_config:
+          bearer_token: 'tu_token_seguro'
+    
+    # PagerDuty (para alertas 24/7)
+    pagerduty_configs:
+      - service_key: 'TU_SERVICE_KEY'
+        description: '{{ .GroupLabels.alertname }} - {{ .GroupLabels.instance }}'
+        severity: 'critical'
+        details:
+          firing: '{{ .Alerts.Firing | len }}'
+          resolved: '{{ .Alerts.Resolved | len }}'
+          description: '{{ .CommonAnnotations.description }}'
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: high-priority-alerts
+  # Alertas de alta prioridad
+  # --------------------------------------------------------------------------
+  - name: 'high-priority-alerts'
+    email_configs:
+      - to: 'devops@tuempresa.com'
+        headers:
+          Subject: '⚠️ ALTA: {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.default.html" . }}'
+    
+    slack_configs:
+      - channel: '#alertas-alta-prioridad'
+        color: 'warning'
+        title: '⚠️ Alerta Alta Prioridad'
+        text: |
+          *Alerta:* {{ .GroupLabels.alertname }}
+          *Instancia:* {{ .GroupLabels.instance }}
+          *Descripción:* {{ .CommonAnnotations.description }}
+        send_resolved: true
+    
+    webhook_configs:
+      - url: 'http://localhost:5678/webhook/monitoreo-prometheus'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: warning-alerts
+  # Alertas de advertencia
+  # --------------------------------------------------------------------------
+  - name: 'warning-alerts'
+    slack_configs:
+      - channel: '#alertas-warnings'
+        color: '#FFA500'
+        title: '⚠️ Warning'
+        text: |
+          *Alerta:* {{ .GroupLabels.alertname }}
+          *Instancia:* {{ .GroupLabels.instance }}
+          {{ .CommonAnnotations.summary }}
+        send_resolved: true
+    
+    email_configs:
+      - to: 'devops@tuempresa.com'
+        headers:
+          Subject: '⚠️ WARNING: {{ .GroupLabels.alertname }}'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: info-alerts
+  # Alertas informativas
+  # --------------------------------------------------------------------------
+  - name: 'info-alerts'
+    slack_configs:
+      - channel: '#alertas-info'
+        color: 'good'
+        title: 'ℹ️ Información'
+        text: '{{ .CommonAnnotations.summary }}'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: database-team
+  # Equipo de bases de datos
+  # --------------------------------------------------------------------------
+  - name: 'database-team'
+    email_configs:
+      - to: 'dba@tuempresa.com'
+        headers:
+          Subject: '🗄️ DB Alert: {{ .GroupLabels.alertname }}'
+        html: '{{ template "email.database.html" . }}'
+    
+    slack_configs:
+      - channel: '#db-alerts'
+        color: 'danger'
+        title: '🗄️ Database Alert'
+        text: |
+          *Alert:* {{ .GroupLabels.alertname }}
+          *Database:* {{ .CommonLabels.database }}
+          *Instance:* {{ .GroupLabels.instance }}
+          *Description:* {{ .CommonAnnotations.description }}
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: devops-team
+  # Equipo DevOps
+  # --------------------------------------------------------------------------
+  - name: 'devops-team'
+    email_configs:
+      - to: 'devops@tuempresa.com'
+        headers:
+          Subject: '🛠️ DevOps Alert: {{ .GroupLabels.alertname }}'
+    
+    slack_configs:
+      - channel: '#devops-alerts'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: security-team
+  # Equipo de seguridad
+  # --------------------------------------------------------------------------
+  - name: 'security-team'
+    email_configs:
+      - to: 'security@tuempresa.com'
+        headers:
+          Subject: '🔒 SECURITY ALERT: {{ .GroupLabels.alertname }}'
+          Priority: 'urgent'
+    
+    slack_configs:
+      - channel: '#security-alerts'
+        color: 'danger'
+        username: 'Security Alert'
+        icon_emoji: ':lock:'
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: performance-team
+  # Equipo de performance
+  # --------------------------------------------------------------------------
+  - name: 'performance-team'
+    slack_configs:
+      - channel: '#performance-alerts'
+        title: '📊 Performance Alert'
+        text: '{{ .CommonAnnotations.description }}'
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: network-team
+  # Equipo de redes
+  # --------------------------------------------------------------------------
+  - name: 'network-team'
+    email_configs:
+      - to: 'network@tuempresa.com'
+        headers:
+          Subject: '🌐 Network Alert: {{ .GroupLabels.alertname }}'
+    
+    slack_configs:
+      - channel: '#network-alerts'
+        send_resolved: true
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: testing-alerts
+  # Alertas de testing
+  # --------------------------------------------------------------------------
+  - name: 'testing-alerts'
+    slack_configs:
+      - channel: '#testing-alerts'
+        color: 'good'
+        title: '🧪 Testing Alert'
+        text: '{{ .CommonAnnotations.summary }}'
+  
+  # --------------------------------------------------------------------------
+  # RECEIVER: staging-alerts
+  # Alertas de staging
+  # --------------------------------------------------------------------------
+  - name: 'staging-alerts'
+    slack_configs:
+      - channel: '#staging-alerts'
+        title: '🎭 Staging Alert'
+        text: '{{ .CommonAnnotations.summary }}'
+
+# ============================================================================
+# TIME INTERVALS - Intervalos de tiempo para silenciamiento
+# ============================================================================
+time_intervals:
+  # Horario laboral (Lunes a Viernes, 9am a 6pm)
+  - name: business-hours
+    time_intervals:
+      - times:
+          - start_time: '09:00'
+            end_time: '18:00'
+        weekdays: ['monday:friday']
+        location: 'America/Argentina/Mendoza'
+  
+  # Fuera de horario laboral
+  - name: after-hours
+    time_intervals:
+      - times:
+          - start_time: '18:01'
+            end_time: '08:59'
+        weekdays: ['monday:friday']
+        location: 'America/Argentina/Mendoza'
+      - weekdays: ['saturday', 'sunday']
+        location: 'America/Argentina/Mendoza'
+  
+  # Ventana de mantenimiento (Sábados 2am-6am)
+  - name: maintenance-window
+    time_intervals:
+      - times:
+          - start_time: '02:00'
+            end_time: '06:00'
+        weekdays: ['saturday']
+        location: 'America/Argentina/Mendoza'

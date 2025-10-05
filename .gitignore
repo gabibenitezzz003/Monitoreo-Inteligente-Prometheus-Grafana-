@@ -1,0 +1,45 @@
+# Archivos de configuración local
+.env
+.env.local
+.env.production
+
+# Logs
+*.log
+logs/
+n8n-logs/
+
+# Archivos temporales
+*.tmp
+*.temp
+temp/
+
+# Archivos de base de datos local
+*.db
+*.sqlite
+*.sqlite3
+
+# Archivos de backup
+*.bak
+backup/
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Directorios de dependencias
+node_modules/
+npm-debug.log*
+
+# Archivos de IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Archivos de configuración sensibles
+config/secrets.yml
+config/local.yml
+
+# Archivos de reportes generados
+reports/
+exports/

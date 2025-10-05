@@ -1,0 +1,1018 @@
+{
+  "name": "Monitoreo Inteligente Prometheus + Grafana - Versión 2.0",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "monitoreo-prometheus",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5834a8a4-079f-412c-8a8f-d9752f02f65e",
+      "name": "Webhook - Trigger entrada",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -2160,
+        176
+      ],
+      "webhookId": "45b1c038-961e-46f1-9134-32da4e1abe93"
+    },
+    {
+      "parameters": {
+        "url": "http://TU_PROMETHEUS:9090/api/v1/query?query=up",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "bc1ea4b3-6973-4405-9a36-5916dfeafaff",
+      "name": "Prometheus - Obtener métricas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        -1968,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json[\"validado\"]}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "810aed13-8643-4d80-bfaf-20681692121d",
+      "name": "Verificar validación",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -1568,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "table": "logs_errores",
+        "columns": [
+          "tipo_error",
+          "mensaje",
+          "fecha",
+          "origen"
+        ],
+        "options": {}
+      },
+      "id": "fadcd109-73ba-4c24-8be4-d19583c2b445",
+      "name": "Log error validación",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 1,
+      "position": [
+        -1552,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const instancia = item.json.instancia.toLowerCase().trim();\n  const job = item.json.job.toLowerCase().trim();\n  \n  items.push({\n    json: {\n      ...item.json,\n      instancia: instancia,\n      job: job,\n      mensaje_normalizado: item.json.mensaje.trim()\n    }\n  });\n}\n\nreturn items;"
+      },
+      "id": "591e7866-1f68-44d9-9122-5c4915d8dbf5",
+      "name": "Normalizar datos",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1360,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://TU_PROMETHEUS:9090/api/v1/query?query=node_cpu_seconds_total",
+        "options": {}
+      },
+      "id": "bba7fee3-ba62-4576-b907-57c1f7537fec",
+      "name": "Enriquecer con métricas adicionales",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "prompt": "Analiza esta métrica de servidor:\nEstado: {{$json[\"mensaje\"]}}\nSeveridad: {{$json[\"severidad\"]}}\nInstancia: {{$json[\"instancia\"]}}\n\nResponde en JSON:\n{\n  \"categoria\": \"hardware|network|application|database\",\n  \"prioridad\": \"baja|media|alta|critica\",\n  \"descripcion_tecnica\": \"explicación breve\",\n  \"accion_recomendada\": \"qué hacer\"\n}",
+        "options": {},
+        "requestOptions": {}
+      },
+      "id": "e8c1d090-449d-4858-a955-eb3f530568f4",
+      "name": "Análisis de sentimiento y clasificación",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        -928,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = [];\n\nfor (const item of $input.all()) {\n  try {\n    const aiResponse = JSON.parse(item.json.choices[0].message.content);\n    \n    items.push({\n      json: {\n        ...item.json,\n        categoria: aiResponse.categoria,\n        prioridad: aiResponse.prioridad,\n        descripcion_tecnica: aiResponse.descripcion_tecnica,\n        accion_recomendada: aiResponse.accion_recomendada\n      }\n    });\n  } catch (error) {\n    items.push({\n      json: {\n        ...item.json,\n        categoria: 'unknown',\n        prioridad: 'media',\n        error_ai: error.message\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "id": "31295a35-fcd4-42f3-8e79-f6b159a1cc8c",
+      "name": "Parsear análisis IA",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) as incidentes_recientes, AVG(CASE WHEN prioridad='critica' THEN 1 ELSE 0 END) as tasa_critica FROM alertas_prometheus WHERE instancia = '{{$json[\"instancia\"]}}' AND fecha_registro >= DATE_SUB(NOW(), INTERVAL 24 HOUR)"
+      },
+      "id": "38f8ac89-d077-4967-ae86-fa5ec5d1d63e",
+      "name": "Detección de anomalías históricas",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const incidentesRecientes = item.json[0].incidentes_recientes;\n  const tasaCritica = item.json[0].tasa_critica;\n  \n  const esAnomalia = incidentesRecientes > 5 || tasaCritica > 0.5;\n  \n  items.push({\n    json: {\n      ...item.json,\n      es_anomalia: esAnomalia,\n      incidentes_24h: incidentesRecientes,\n      tasa_critica_24h: tasaCritica,\n      nivel_alerta: esAnomalia ? 'escalado' : 'normal'\n    }\n  });\n}\n\nreturn items;"
+      },
+      "id": "2d78f353-9b23-45a1-a74b-f1476a23ec62",
+      "name": "Evaluar si es anomalía",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -368,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"estado\"]}}",
+              "operation": "notEqual",
+              "value2": "1"
+            }
+          ]
+        }
+      },
+      "id": "61efe3f1-a300-4cfe-934c-6ecf69aeed5b",
+      "name": "Condición alerta crítica",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.hunter.io/v2/email-verifier?email=tuequipo@empresa.com&api_key=TU_API_KEY",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "34ac8aa5-1516-4e0c-b470-6cd9f2dcc0df",
+      "name": "Verificar dominio email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        80,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "#alertas-criticas",
+        "text": "🚨 *ALERTA CRÍTICA*\n*Estado:* {{$json[\"mensaje\"]}}\n*Instancia:* {{$json[\"instancia\"]}}\n*Categoría:* {{$json[\"categoria\"]}}\n*Prioridad:* {{$json[\"prioridad\"]}}\n*Acción recomendada:* {{$json[\"accion_recomendada\"]}}\n*Timestamp:* {{new Date($json[\"timestamp\"]*1000).toISOString()}}",
+        "otherOptions": {
+          "mrkdwn": true
+        },
+        "attachments": []
+      },
+      "id": "90704569-3325-4e25-8b75-574206005bc6",
+      "name": "Slack - Alerta crítica",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        288,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "TU_CHAT_ID",
+        "text": "🚨 *ALERTA CRÍTICA*\n\n*Estado:* {{$json[\"mensaje\"]}}\n*Instancia:* {{$json[\"instancia\"]}}\n*Categoría:* {{$json[\"categoria\"]}}\n*Prioridad:* {{$json[\"prioridad\"]}}\n*Acción:* {{$json[\"accion_recomendada\"]}}",
+        "additionalFields": {}
+      },
+      "id": "3ddc8f4c-c721-4fb0-b639-5dee9fd60a35",
+      "name": "Telegram - Alerta crítica",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        304,
+        32
+      ],
+      "webhookId": "b318ca49-e9c2-4fa8-9ff7-921793b2d3f3"
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "url": "https://graph.facebook.com/v17.0/TU_PHONE_ID/messages",
+        "options": {}
+      },
+      "id": "ecb1b6a7-bbbd-44b6-b663-d28708c954ea",
+      "name": "WhatsApp Business - Alerta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        304,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "toEmail": "tuequipo@empresa.com",
+        "subject": "🚨 Alerta Crítica Prometheus - {{$json[\"instancia\"]}}",
+        "text": "<html><body><h2>Alerta de Monitoreo</h2><p><strong>Estado:</strong> {{$json[\"mensaje\"]}}</p><p><strong>Instancia:</strong> {{$json[\"instancia\"]}}</p><p><strong>Job:</strong> {{$json[\"job\"]}}</p><p><strong>Categoría:</strong> {{$json[\"categoria\"]}}</p><p><strong>Prioridad:</strong> {{$json[\"prioridad\"]}}</p><p><strong>Descripción técnica:</strong> {{$json[\"descripcion_tecnica\"]}}</p><p><strong>Acción recomendada:</strong> {{$json[\"accion_recomendada\"]}}</p><p><strong>Timestamp:</strong> {{new Date($json[\"timestamp\"]*1000).toISOString()}}</p></body></html>",
+        "options": {}
+      },
+      "id": "f8ba6f47-120d-4ff7-8331-b2c1f13a5ec0",
+      "name": "Email - Alerta detallada",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [
+        304,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "table": "alertas_prometheus",
+        "columns": [
+          "estado",
+          "mensaje",
+          "severidad",
+          "instancia",
+          "job",
+          "categoria",
+          "prioridad",
+          "descripcion_tecnica",
+          "accion_recomendada",
+          "timestamp",
+          "fecha_registro"
+        ],
+        "options": {}
+      },
+      "id": "633769b4-7b45-4734-bb6e-3083e6d4b207",
+      "name": "Guardar en MySQL - Alertas",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 1,
+      "position": [
+        544,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Instancia: {{$json[\"instancia\"]}}\nCategoría: {{$json[\"categoria\"]}}\nPrioridad: {{$json[\"prioridad\"]}}\nAcción: {{$json[\"accion_recomendada\"]}}",
+        "additionalFields": {}
+      },
+      "id": "efcfda9f-d349-45f5-ad93-1c4f5a5a660b",
+      "name": "Crear ticket Zendesk",
+      "type": "n8n-nodes-base.zendesk",
+      "typeVersion": 1,
+      "position": [
+        784,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "stage": "qualifiedtobuy",
+        "additionalFields": {
+          "amount": 0,
+          "description": "{{$json[\"descripcion_tecnica\"]}}"
+        }
+      },
+      "id": "f56b1bae-8731-4985-a14a-0d32816dc4c1",
+      "name": "Crear oportunidad HubSpot",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 1,
+      "position": [
+        784,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "TU_SHEET_ID",
+        "range": "Alertas!A:K",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        }
+      },
+      "id": "13278dcb-a053-4d6f-b34f-eb5e735c981a",
+      "name": "Actualizar Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 2,
+      "position": [
+        768,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "url": "https://api.powerbi.com/v1.0/myorg/datasets/TU_DATASET_ID/tables/Alertas/rows",
+        "options": {}
+      },
+      "id": "2cf2e267-7a3c-4f98-9947-115cf2b11254",
+      "name": "Power BI - Actualizar dataset",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        768,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "http://TU_GRAFANA:3000/render/d-solo/TU_DASHBOARD_ID/monitoreo?orgId=1&panelId=2&width=1200&height=600&from=now-6h&to=now",
+        "responseFormat": "file",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "17fc5e56-8b46-45b6-9210-c41c471027f2",
+      "name": "Grafana - Exportar dashboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:3001/forms/chromium/convert/html",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "files"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "617ddc17-86bd-4fd4-afd7-9cedb85ebf74",
+      "name": "Generar reporte PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1264,
+        176
+      ],
+      "notes": "Requiere Gotenberg corriendo en Docker: docker run -d -p 3001:3000 gotenberg/gotenberg:8"
+    },
+    {
+      "parameters": {
+        "functionCode": "const html = `<!DOCTYPE html>\n<html>\n<head>\n  <meta charset='UTF-8'>\n  <style>\n    body {\n      font-family: Arial, sans-serif;\n      padding: 30px;\n      background: #f5f5f5;\n    }\n    h1 {\n      color: #e74c3c;\n      border-bottom: 3px solid #e74c3c;\n      padding-bottom: 10px;\n    }\n    .header {\n      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);\n      color: white;\n      padding: 20px;\n      border-radius: 10px;\n      margin-bottom: 30px;\n      text-align: center;\n    }\n    .info-box {\n      background: white;\n      padding: 20px;\n      border-radius: 8px;\n      box-shadow: 0 2px 10px rgba(0,0,0,0.1);\n      margin-bottom: 20px;\n    }\n    table {\n      width: 100%;\n      border-collapse: collapse;\n      background: white;\n      border-radius: 8px;\n      overflow: hidden;\n      box-shadow: 0 2px 10px rgba(0,0,0,0.1);\n    }\n    td, th {\n      border: 1px solid #ddd;\n      padding: 12px;\n      text-align: left;\n    }\n    th {\n      background-color: #3498db;\n      color: white;\n      font-weight: bold;\n    }\n    tr:nth-child(even) {\n      background-color: #f9f9f9;\n    }\n    .priority-critica {\n      color: #e74c3c;\n      font-weight: bold;\n    }\n    .priority-alta {\n      color: #e67e22;\n      font-weight: bold;\n    }\n    .footer {\n      margin-top: 30px;\n      text-align: center;\n      color: #7f8c8d;\n      font-size: 12px;\n      border-top: 1px solid #ddd;\n      padding-top: 15px;\n    }\n  </style>\n</head>\n<body>\n  <div class='header'>\n    <h1 style='color:white;border:none;margin:0;'>📊 Reporte de Incidentes - Prometheus</h1>\n    <p style='margin:5px 0 0 0;opacity:0.9;'>Sistema de Monitoreo Inteligente</p>\n  </div>\n  \n  <div class='info-box'>\n    <h2>📋 Resumen de Alerta</h2>\n    <table>\n      <tr><th>Campo</th><th>Valor</th></tr>\n      <tr><td><strong>Estado</strong></td><td>${$json.mensaje}</td></tr>\n      <tr><td><strong>Instancia</strong></td><td>${$json.instancia}</td></tr>\n      <tr><td><strong>Job</strong></td><td>${$json.job}</td></tr>\n      <tr><td><strong>Categoría</strong></td><td>${$json.categoria}</td></tr>\n      <tr><td><strong>Prioridad</strong></td><td class='priority-${$json.prioridad}'>${$json.prioridad} ⚠️</td></tr>\n      <tr><td><strong>Severidad</strong></td><td>${$json.severidad}</td></tr>\n      <tr><td><strong>Descripción Técnica</strong></td><td>${$json.descripcion_tecnica}</td></tr>\n      <tr><td><strong>Acción Recomendada</strong></td><td>${$json.accion_recomendada}</td></tr>\n      <tr><td><strong>Timestamp</strong></td><td>${new Date($json.timestamp * 1000).toLocaleString('es-AR', {timeZone: 'America/Argentina/Mendoza'})}</td></tr>\n    </table>\n  </div>\n  \n  <div class='footer'>\n    <p><em>🤖 Generado automáticamente el ${new Date().toLocaleString('es-AR', {timeZone: 'America/Argentina/Mendoza'})}</em></p>\n    <p>Sistema de Monitoreo Inteligente v2.0 | Confidencial</p>\n  </div>\n</body>\n</html>`;\n\nconst buffer = Buffer.from(html, 'utf-8');\n\nreturn [{\n  json: {},\n  binary: {\n    html_content: {\n      data: buffer.toString('base64'),\n      mimeType: 'text/html',\n      fileName: 'reporte.html'\n    }\n  }\n}];"
+      },
+      "id": "cc8d5432-79af-455d-a197-6497b71cfa04",
+      "name": "Preparar HTML para PDF",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson"
+      },
+      "id": "a60f113e-cb77-45b1-87c6-09f2252cb137",
+      "name": "Generar Excel avanzado",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "320a87dd-e4c0-48fa-927d-cb471ad9bd28",
+      "name": "Combinar archivos para reporte",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        1456,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "toEmail": "gerencia@empresa.com",
+        "subject": "📊 Reporte Automático Prometheus + Grafana - {{new Date().toLocaleDateString()}}",
+        "text": "<html><body><h2>Reporte de Monitoreo Automatizado</h2><p>Se adjuntan los siguientes documentos:</p><ul><li>Gráfico de Grafana (PNG)</li><li>Reporte detallado (PDF)</li><li>Datos completos (Excel)</li></ul><p>Este reporte fue generado automáticamente por el sistema de monitoreo inteligente.</p><p><strong>Última alerta:</strong> {{$json[\"mensaje\"]}}</p><p><strong>Categoría:</strong> {{$json[\"categoria\"]}}</p><p><strong>Prioridad:</strong> {{$json[\"prioridad\"]}}</p></body></html>",
+        "attachments": "data",
+        "options": {
+          "allowUnauthorizedCerts": false
+        }
+      },
+      "id": "fb9f1bcb-e953-415c-8e4d-c9f7b505c0b2",
+      "name": "Enviar reporte completo a gerencia",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4",
+        "prompt": "Genera una respuesta técnica profesional para el siguiente incidente:\n\nEstado: {{$json[\"mensaje\"]}}\nInstancia: {{$json[\"instancia\"]}}\nCategoría: {{$json[\"categoria\"]}}\nDescripción: {{$json[\"descripcion_tecnica\"]}}\nAcción recomendada: {{$json[\"accion_recomendada\"]}}\n\nFormato: Email profesional dirigido al equipo de DevOps, incluye pasos de mitigación detallados.",
+        "options": {},
+        "requestOptions": {}
+      },
+      "id": "ffc769db-7669-4d10-bf4f-4c882135d961",
+      "name": "Respuesta automática OpenAI",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        1776,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "table": "historial_incidentes",
+        "columns": [
+          "instancia",
+          "categoria",
+          "respuesta_ia",
+          "fecha",
+          "resuelto"
+        ],
+        "options": {}
+      },
+      "id": "83e324a5-36b5-46ea-ac13-4607542988bd",
+      "name": "Guardar historial conversacional",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"success\",\"message\":\"Alerta procesada correctamente\",\"instancia\":\"{{$json[\\\"instancia\\\"]}}\",\"prioridad\":\"{{$json[\\\"prioridad\\\"]}}\"}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "ca83f984-ef2d-480a-b43a-ff1f51958877",
+      "name": "Webhook Response - OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        2272,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Este nodo recibe alertas desde Prometheus.",
+        "height": 288,
+        "width": 560
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2176,
+        48
+      ],
+      "typeVersion": 1,
+      "id": "8a54944e-cd53-4156-9553-59adaf50c4a2",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = [];\n\nfor (const item of $input.all()) {\n  try {\n    if (!item.json.data || !item.json.data.result) {\n      throw new Error('Respuesta API inválida');\n    }\n    \n    const result = item.json.data.result[0];\n    const estado = result.value[1];\n    const timestamp = result.value[0];\n    \n    items.push({\n      json: {\n        estado: estado,\n        timestamp: timestamp,\n        mensaje: estado === '1' ? 'Servidor en línea' : 'Servidor caído',\n        severidad: estado === '1' ? 'info' : 'critical',\n        instancia: result.metric.instance || 'unknown',\n        job: result.metric.job || 'unknown',\n        validado: true\n      }\n    });\n  } catch (error) {\n    items.push({\n      json: {\n        error: error.message,\n        validado: false,\n        timestamp: Date.now()\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "id": "5cd15050-d176-4bbb-8bc3-1370cbcc6768",
+      "name": "Validar respuesta API",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1760,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Verifica que los datos sean correctos y los normaliza para el análisis",
+        "height": 288,
+        "width": 400,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1600,
+        48
+      ],
+      "typeVersion": 1,
+      "id": "dc1ad0f1-de08-4923-a15c-1472d9989c26",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## Clasifica el incidente y asigna prioridad usando OpenAI",
+        "height": 288,
+        "width": 560,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1184,
+        48
+      ],
+      "typeVersion": 1,
+      "id": "710571ec-bcff-4c31-a5ed-286ec76bc9cf",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## Detección de Anomalías:\n. Consulta incidentes recientes en MySQL para detectar anomalías\n. Si la alerta es crítica, se disparan notificaciones multicanal.",
+        "height": 288,
+        "width": 816
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -608,
+        48
+      ],
+      "typeVersion": 1,
+      "id": "1d319d73-8493-4efd-9928-69c2baec37d5",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "## Alertas (Slack, Telegram, WhatsApp, Email)\n\nEnvía notificaciones a los canales configurados.",
+        "height": 1264,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        240,
+        -400
+      ],
+      "typeVersion": 1,
+      "id": "e3d3abd0-5957-44bc-b7ab-27373d8e635c",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "## Registro en MySQL y Google Sheets y Generación de Reportes:\n. Guarda el incidente para auditoría y reportes.\n. Crea y envía reportes automáticos en PDF y Excel.",
+        "height": 960,
+        "width": 1680,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        496,
+        -304
+      ],
+      "typeVersion": 1,
+      "id": "22b2fc3a-3101-43d1-8aba-32070fc77041",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "## Cierre:\n\nResponde al webhook con el estado final del proceso",
+        "height": 496,
+        "width": 288,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2192,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "9d453a27-c176-45a2-bbb4-ca7995036ff1",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "content": "## Errores de validación",
+        "height": 208,
+        "width": 400,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1600,
+        368
+      ],
+      "typeVersion": 1,
+      "id": "46db6639-4ed8-46e6-9d31-42e4edc5f543",
+      "name": "Sticky Note7"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Trigger entrada": {
+      "main": [
+        [
+          {
+            "node": "Prometheus - Obtener métricas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prometheus - Obtener métricas": {
+      "main": [
+        [
+          {
+            "node": "Validar respuesta API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar validación": {
+      "main": [
+        [
+          {
+            "node": "Normalizar datos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log error validación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar datos": {
+      "main": [
+        [
+          {
+            "node": "Enriquecer con métricas adicionales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enriquecer con métricas adicionales": {
+      "main": [
+        [
+          {
+            "node": "Análisis de sentimiento y clasificación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Análisis de sentimiento y clasificación": {
+      "main": [
+        [
+          {
+            "node": "Parsear análisis IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsear análisis IA": {
+      "main": [
+        [
+          {
+            "node": "Detección de anomalías históricas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detección de anomalías históricas": {
+      "main": [
+        [
+          {
+            "node": "Evaluar si es anomalía",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluar si es anomalía": {
+      "main": [
+        [
+          {
+            "node": "Condición alerta crítica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Condición alerta crítica": {
+      "main": [
+        [
+          {
+            "node": "Verificar dominio email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verificar dominio email": {
+      "main": [
+        [
+          {
+            "node": "Slack - Alerta crítica",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram - Alerta crítica",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WhatsApp Business - Alerta",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email - Alerta detallada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - Alerta crítica": {
+      "main": [
+        [
+          {
+            "node": "Guardar en MySQL - Alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Alerta crítica": {
+      "main": [
+        [
+          {
+            "node": "Guardar en MySQL - Alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Business - Alerta": {
+      "main": [
+        [
+          {
+            "node": "Guardar en MySQL - Alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email - Alerta detallada": {
+      "main": [
+        [
+          {
+            "node": "Guardar en MySQL - Alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar en MySQL - Alertas": {
+      "main": [
+        [
+          {
+            "node": "Crear ticket Zendesk",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Crear oportunidad HubSpot",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Actualizar Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Power BI - Actualizar dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Grafana - Exportar dashboard",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Preparar HTML para PDF",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Generar Excel avanzado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar HTML para PDF": {
+      "main": [
+        [
+          {
+            "node": "Generar reporte PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grafana - Exportar dashboard": {
+      "main": [
+        [
+          {
+            "node": "Combinar archivos para reporte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generar reporte PDF": {
+      "main": [
+        [
+          {
+            "node": "Combinar archivos para reporte",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combinar archivos para reporte": {
+      "main": [
+        [
+          {
+            "node": "Enviar reporte completo a gerencia",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respuesta automática OpenAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respuesta automática OpenAI": {
+      "main": [
+        [
+          {
+            "node": "Guardar historial conversacional",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar historial conversacional": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response - OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar reporte completo a gerencia": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response - OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar respuesta API": {
+      "main": [
+        [
+          {
+            "node": "Verificar validación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "11e36901-275b-4c17-b4c0-0b5a63720646",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3b1fe0f9cc3ce2eca436c9322126aadd0a4e2ffef087f419cb50e058b52cd7c8"
+  },
+  "id": "7otSEsj23HmtgBMi",
+  "tags": [
+    {
+      "name": "monitoring",
+      "id": "RYbvBxKt2VEigE3M",
+      "createdAt": "2025-10-04T20:35:21.852Z",
+      "updatedAt": "2025-10-04T20:35:21.852Z"
+    },
+    {
+      "name": "prometheus",
+      "id": "HCrEDUiLLbLZAs9S",
+      "createdAt": "2025-10-04T20:35:21.766Z",
+      "updatedAt": "2025-10-04T20:35:21.766Z"
+    },
+    {
+      "name": "ai-powered",
+      "id": "EbqPuM0cIuqXc3D1",
+      "createdAt": "2025-10-04T20:35:21.791Z",
+      "updatedAt": "2025-10-04T20:35:21.791Z"
+    },
+    {
+      "name": "production",
+      "id": "4L8O76pbm4JZnJXV",
+      "createdAt": "2025-10-04T20:35:21.815Z",
+      "updatedAt": "2025-10-04T20:35:21.815Z"
+    }
+  ]
+}

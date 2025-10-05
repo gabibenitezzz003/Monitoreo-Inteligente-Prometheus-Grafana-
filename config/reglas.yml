@@ -1,0 +1,392 @@
+# ============================================================================
+# PROMETHEUS ALERT RULES - Reglas para Producción
+# ============================================================================
+# Ubicación: /etc/prometheus/rules/reglas.yml
+# Versión: 1.0
+# Fecha: 2025-10-04
+# ============================================================================
+
+groups:
+  # ==========================================================================
+  # GRUPO: Instancias y Servicios
+  # ==========================================================================
+  - name: instances
+    interval: 30s
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Instancia {{ $labels.instance }} caída"
+          description: "La instancia {{ $labels.instance }} del job {{ $labels.job }} no responde desde hace más de 2 minutos."
+          runbook_url: "https://runbook.tuempresa.com/alerts/instance-down"
+
+      - alert: InstanceRestarted
+        expr: time() - node_boot_time_seconds < 300
+        for: 1m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Instancia {{ $labels.instance }} reiniciada"
+          description: "La instancia fue reiniciada hace menos de 5 minutos. Tiempo desde inicio: {{ $value }}s"
+
+  # ==========================================================================
+  # GRUPO: CPU
+  # ==========================================================================
+  - name: cpu
+    interval: 30s
+    rules:
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "CPU alta en {{ $labels.instance }}"
+          description: "CPU al {{ $value | humanizePercentage }}. Verificar procesos con alto consumo."
+
+      - alert: CriticalCPUUsage
+        expr: 100 - (avg by(instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 95
+        for: 5m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "CPU CRÍTICA en {{ $labels.instance }}"
+          description: "CPU al {{ $value | humanizePercentage }}. Acción inmediata requerida."
+
+  # ==========================================================================
+  # GRUPO: Memoria
+  # ==========================================================================
+  - name: memory
+    interval: 30s
+    rules:
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "Memoria alta en {{ $labels.instance }}"
+          description: "Uso de memoria: {{ $value | humanizePercentage }}"
+
+      - alert: CriticalMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 95
+        for: 3m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "MEMORIA CRÍTICA en {{ $labels.instance }}"
+          description: "Memoria al {{ $value | humanizePercentage }}. Riesgo de OOM killer."
+
+  # ==========================================================================
+  # GRUPO: Disco
+  # ==========================================================================
+  - name: disk
+    interval: 60s
+    rules:
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|fuse.lxcfs"}) * 100 < 20
+        for: 5m
+        labels:
+          severity: warning
+          category: storage
+        annotations:
+          summary: "Espacio bajo en {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Solo {{ $value | humanizePercentage }} disponible en {{ $labels.mountpoint }}"
+
+      - alert: DiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|fuse.lxcfs"}) * 100 < 10
+        for: 2m
+        labels:
+          severity: critical
+          category: storage
+        annotations:
+          summary: "DISCO CRÍTICO en {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Solo {{ $value | humanizePercentage }} disponible. Limpiar archivos urgentemente."
+
+      - alert: DiskWillFillIn4Hours
+        expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.lxcfs"}[1h], 4 * 3600) < 0
+        for: 5m
+        labels:
+          severity: warning
+          category: storage
+        annotations:
+          summary: "Disco se llenará pronto en {{ $labels.instance }}"
+          description: "El disco {{ $labels.mountpoint }} se llenará en ~4 horas según tendencia actual."
+
+  # ==========================================================================
+  # GRUPO: Red
+  # ==========================================================================
+  - name: network
+    interval: 30s
+    rules:
+      - alert: NetworkInterfaceDown
+        expr: node_network_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: network
+        annotations:
+          summary: "Interfaz {{ $labels.device }} caída en {{ $labels.instance }}"
+          description: "La interfaz de red está DOWN. Verificar conectividad física."
+
+      - alert: HighNetworkTraffic
+        expr: rate(node_network_receive_bytes_total[5m]) > 100000000
+        for: 10m
+        labels:
+          severity: warning
+          category: network
+        annotations:
+          summary: "Tráfico alto en {{ $labels.instance }}"
+          description: "Tráfico de entrada en {{ $labels.device }}: {{ $value | humanize }}B/s"
+
+  # ==========================================================================
+  # GRUPO: MySQL
+  # ==========================================================================
+  - name: mysql
+    interval: 30s
+    rules:
+      - alert: MySQLDown
+        expr: mysql_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: database
+          service: mysql
+        annotations:
+          summary: "MySQL caído en {{ $labels.instance }}"
+          description: "MySQL no responde. Verificar servicio: systemctl status mysql"
+
+      - alert: MySQLHighConnections
+        expr: (mysql_global_status_threads_connected / mysql_global_variables_max_connections) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+          service: mysql
+        annotations:
+          summary: "Conexiones MySQL altas en {{ $labels.instance }}"
+          description: "Uso de conexiones: {{ $value | humanizePercentage }}"
+
+      - alert: MySQLSlowQueries
+        expr: rate(mysql_global_status_slow_queries[5m]) > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+          service: mysql
+        annotations:
+          summary: "Queries lentas en MySQL {{ $labels.instance }}"
+          description: "Rate de queries lentas: {{ $value }}/s. Revisar slow query log."
+
+  # ==========================================================================
+  # GRUPO: Redis
+  # ==========================================================================
+  - name: redis
+    interval: 30s
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: cache
+          service: redis
+        annotations:
+          summary: "Redis caído en {{ $labels.instance }}"
+          description: "Redis no responde. Verificar servicio."
+
+      - alert: RedisHighMemory
+        expr: (redis_memory_used_bytes / redis_memory_max_bytes) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          category: cache
+          service: redis
+        annotations:
+          summary: "Memoria Redis alta en {{ $labels.instance }}"
+          description: "Uso de memoria: {{ $value | humanizePercentage }}"
+
+  # ==========================================================================
+  # GRUPO: Aplicaciones Web
+  # ==========================================================================
+  - name: web
+    interval: 30s
+    rules:
+      - alert: WebApplicationDown
+        expr: probe_http_status_code != 200
+        for: 3m
+        labels:
+          severity: critical
+          category: application
+        annotations:
+          summary: "Aplicación caída: {{ $labels.instance }}"
+          description: "HTTP status: {{ $value }}. Verificar servicio web."
+
+      - alert: HighResponseTime
+        expr: probe_http_duration_seconds > 2
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "Tiempo de respuesta alto en {{ $labels.instance }}"
+          description: "Tiempo de respuesta: {{ $value }}s (umbral: 2s)"
+
+      - alert: SSLCertificateExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 30
+        for: 1h
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Certificado SSL expira pronto en {{ $labels.instance }}"
+          description: "El certificado expira en {{ $value }} días. Renovar pronto."
+
+      - alert: SSLCertificateExpired
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 0
+        for: 5m
+        labels:
+          severity: critical
+          category: security
+        annotations:
+          summary: "CERTIFICADO SSL EXPIRADO en {{ $labels.instance }}"
+          description: "El certificado SSL ha expirado. Renovar INMEDIATAMENTE."
+
+  # ==========================================================================
+  # GRUPO: Docker Containers
+  # ==========================================================================
+  - name: docker
+    interval: 30s
+    rules:
+      - alert: ContainerDown
+        expr: time() - container_last_seen > 60
+        for: 2m
+        labels:
+          severity: warning
+          category: containers
+        annotations:
+          summary: "Container {{ $labels.name }} caído"
+          description: "Container no visto en {{ $value }}s. Verificar: docker ps -a"
+
+      - alert: ContainerHighCPU
+        expr: rate(container_cpu_usage_seconds_total[5m]) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+          category: containers
+        annotations:
+          summary: "CPU alta en container {{ $labels.name }}"
+          description: "CPU usage: {{ $value | humanizePercentage }}"
+
+      - alert: ContainerHighMemory
+        expr: (container_memory_usage_bytes / container_spec_memory_limit_bytes) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          category: containers
+        annotations:
+          summary: "Memoria alta en container {{ $labels.name }}"
+          description: "Uso de memoria: {{ $value | humanizePercentage }}"
+
+  # ==========================================================================
+  # GRUPO: Prometheus
+  # ==========================================================================
+  - name: prometheus
+    interval: 30s
+    rules:
+      - alert: PrometheusTargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Target {{ $labels.instance }} down"
+          description: "Prometheus no puede scrapear {{ $labels.instance }} (job: {{ $labels.job }})"
+
+      - alert: PrometheusHighMemory
+        expr: process_resident_memory_bytes{job="prometheus"} / 1024 / 1024 / 1024 > 4
+        for: 10m
+        labels:
+          severity: warning
+          category: monitoring
+        annotations:
+          summary: "Prometheus usando mucha memoria"
+          description: "Prometheus está usando {{ $value }}GB de RAM."
+
+  # ==========================================================================
+  # GRUPO: Backups
+  # ==========================================================================
+  - name: backups
+    interval: 300s
+    rules:
+      - alert: BackupNotRun
+        expr: time() - backup_last_success_timestamp > 86400
+        for: 1h
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: "Backup no ejecutado en {{ $labels.instance }}"
+          description: "Último backup exitoso hace más de 24 horas. Verificar cron jobs."
+
+      - alert: BackupFailed
+        expr: backup_last_status != 0
+        for: 5m
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: "Backup falló en {{ $labels.instance }}"
+          description: "Exit code: {{ $value }}. Revisar logs inmediatamente."
+
+  # ==========================================================================
+  # GRUPO: Seguridad
+  # ==========================================================================
+  - name: security
+    interval: 60s
+    rules:
+      - alert: HighFailedLoginAttempts
+        expr: rate(node_auth_failed_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Altos intentos de login fallidos en {{ $labels.instance }}"
+          description: "Rate: {{ $value }}/s. Posible ataque de fuerza bruta. Revisar /var/log/auth.log"
+
+  # ==========================================================================
+  # GRUPO: Business Metrics
+  # ==========================================================================
+  - name: business
+    interval: 60s
+    rules:
+      - alert: HighAPIErrorRate
+        expr: (sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))) * 100 > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "Tasa de errores alta en API"
+          description: "Errores 5xx: {{ $value | humanizePercentage }}"
+
+      - alert: HighAPILatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "Latencia alta en API"
+          description: "P95 latency: {{ $value }}s (umbral: 1s)"
